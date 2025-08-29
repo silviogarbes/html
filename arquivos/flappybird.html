@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=0.5, maximum-scale=0.5, user-scalable=no">
+    <title>Flappy Bird</title>
+    <style>
+        body { margin: 0; background: #fff; font-family: Arial; }
+        canvas { display: block; margin: 0 auto; background: #fff; }
+        #gameOver { position: absolute; top: 50%; left: 50%; transform: translate(-50%, -50%); text-align: center; display: none; }
+    </style>
+</head>
+<body>
+    <div id="gameOver">
+        <h2>Game Over!</h2>
+        <p>Toque para jogar novamente</p>
+    </div>
+    <canvas id="game" width="400" height="600"></canvas>
+
+    <script>
+        const canvas = document.getElementById("game");
+        const ctx = canvas.getContext("2d");
+        
+        let bird = { x: 50, y: 300, width: 20, height: 20, velocity: 0 };
+        let pipes = [];
+        let gameRunning = true;
+        
+        const gravity = 0.3;
+        const jump = -6;
+        const pipeWidth = 50;
+        const pipeGap = 150;
+        
+        function createPipe() {
+            const pipeHeight = Math.random() * (canvas.height - pipeGap - 100) + 50;
+            pipes.push({
+                x: canvas.width,
+                topHeight: pipeHeight,
+                bottomY: pipeHeight + pipeGap,
+                bottomHeight: canvas.height - (pipeHeight + pipeGap)
+            });
+        }
+        
+        function drawBird() {
+            ctx.fillStyle = "#000";
+            ctx.fillRect(bird.x, bird.y, bird.width, bird.height);
+        }
+        
+        function drawPipes() {
+            ctx.fillStyle = "#000";
+            pipes.forEach(pipe => {
+                ctx.fillRect(pipe.x, 0, pipeWidth, pipe.topHeight);
+                ctx.fillRect(pipe.x, pipe.bottomY, pipeWidth, pipe.bottomHeight);
+            });
+        }
+        
+        function update() {
+            if (!gameRunning) return;
+            
+            bird.velocity += gravity;
+            bird.y += bird.velocity;
+            
+            if (pipes.length === 0 || pipes[pipes.length - 1].x < canvas.width - 200) {
+                createPipe();
+            }
+            
+            pipes.forEach(pipe => pipe.x -= 2);
+            pipes = pipes.filter(pipe => pipe.x + pipeWidth > 0);
+            
+            // Colisões
+            if (bird.y + bird.height > canvas.height || bird.y < 0) {
+                gameRunning = false;
+                document.getElementById("gameOver").style.display = "block";
+                return;
+            }
+            
+            pipes.forEach(pipe => {
+                if (bird.x < pipe.x + pipeWidth && bird.x + bird.width > pipe.x) {
+                    if (bird.y < pipe.topHeight || bird.y + bird.height > pipe.bottomY) {
+                        gameRunning = false;
+                        document.getElementById("gameOver").style.display = "block";
+                    }
+                }
+            });
+        }
+        
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            drawBird();
+            drawPipes();
+        }
+        
+        function gameLoop() {
+            update();
+            draw();
+            requestAnimationFrame(gameLoop);
+        }
+        
+        function restart() {
+            bird = { x: 50, y: 300, width: 20, height: 20, velocity: 0 };
+            pipes = [];
+            gameRunning = true;
+            document.getElementById("gameOver").style.display = "none";
+        }
+        
+        // Controle apenas por toque/clique
+        canvas.addEventListener("click", () => {
+            if (gameRunning) {
+                bird.velocity = jump;
+            } else {
+                restart();
+            }
+        });
+        
+        gameLoop();
+    </script>
+</body>
+</html>

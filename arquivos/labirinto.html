@@ -1,0 +1,704 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+	<meta name="viewport" content="width=device-width, initial-scale=0.5, maximum-scale=0.5, user-scalable=no">	
+    <title>Screensaver - Quadradinho no Labirinto</title>
+    <style>
+        * {
+            margin: 0;
+            padding: 0;
+            box-sizing: border-box;
+        }
+
+        body {
+            background: #000;
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            min-height: 100vh;
+            font-family: Arial, sans-serif;
+            overflow: hidden;
+            touch-action: none;
+            -webkit-user-select: none;
+            -moz-user-select: none;
+            -ms-user-select: none;
+            user-select: none;
+        }
+
+        #gameContainer {
+            text-align: center;
+            width: 100%;
+            height: 100vh;
+            display: flex;
+            flex-direction: column;
+            justify-content: center;
+            align-items: center;
+        }
+
+        #canvas {
+            border: 2px solid #333;
+            background: #111;
+            max-width: 95vw;
+            max-height: 80vh;
+            width: auto;
+            height: auto;
+        }
+
+        #info {
+            color: #fff;
+            margin-top: 15px;
+            font-size: 16px;
+            text-align: center;
+            padding: 0 20px;
+        }
+
+        .status {
+            color: #888;
+            margin-top: 10px;
+            font-size: 12px;
+            text-align: center;
+            padding: 0 20px;
+        }
+
+        /* Responsividade para diferentes tamanhos de tela */
+        @media (max-width: 480px) {
+            #canvas {
+                max-width: 98vw;
+                max-height: 75vh;
+            }
+            
+            #info {
+                font-size: 14px;
+                margin-top: 10px;
+            }
+            
+            .status {
+                font-size: 10px;
+            }
+        }
+
+        @media (orientation: landscape) and (max-height: 600px) {
+            #canvas {
+                max-height: 70vh;
+            }
+            
+            #info {
+                font-size: 12px;
+                margin-top: 8px;
+            }
+        }
+    </style>
+</head>
+<body>
+    <div id="gameContainer">
+        <canvas id="canvas" width="400" height="400"></canvas>
+        <div id="info">Explorando o labirinto...</div>
+    </div>
+
+    <script>
+        class MazeGenerator {
+            constructor(width, height) {
+                this.width = width;
+                this.height = height;
+                this.maze = [];
+                this.generate();
+            }
+
+            generate() {
+                // Inicializar maze com paredes
+                this.maze = Array(this.height).fill().map(() => Array(this.width).fill(1));
+                
+                // Algoritmo de geração de labirinto usando DFS
+                const stack = [];
+                const startX = 1;
+                const startY = 1;
+                
+                this.maze[startY][startX] = 0;
+                stack.push([startX, startY]);
+                
+                const directions = [[0, 2], [2, 0], [0, -2], [-2, 0]];
+                
+                while (stack.length > 0) {
+                    const [x, y] = stack[stack.length - 1];
+                    const neighbors = [];
+                    
+                    for (const [dx, dy] of directions) {
+                        const nx = x + dx;
+                        const ny = y + dy;
+                        
+                        if (nx > 0 && nx < this.width - 1 && ny > 0 && ny < this.height - 1 && this.maze[ny][nx] === 1) {
+                            neighbors.push([nx, ny, x + dx/2, y + dy/2]);
+                        }
+                    }
+                    
+                    if (neighbors.length > 0) {
+                        const [nx, ny, wallX, wallY] = neighbors[Math.floor(Math.random() * neighbors.length)];
+                        this.maze[ny][nx] = 0;
+                        this.maze[wallY][wallX] = 0;
+                        stack.push([nx, ny]);
+                    } else {
+                        stack.pop();
+                    }
+                }
+                
+                // Garantir entrada e saída
+                this.maze[1][0] = 0; // Entrada
+                this.maze[this.height - 2][this.width - 1] = 0; // Saída
+            }
+
+            isWall(x, y) {
+                if (x < 0 || x >= this.width || y < 0 || y >= this.height) return true;
+                return this.maze[y][x] === 1;
+            }
+        }
+
+        class SmartNavigator {
+            constructor(maze) {
+                this.maze = maze;
+                this.targetX = maze.width - 2;
+                this.targetY = maze.height - 2;
+                this.visited = new Set();
+                this.currentPath = [];
+                this.recentPositions = [];
+                this.confusionCounter = 0;
+                this.lastDirection = null;
+                this.recoveryMode = false;
+                this.progressTracker = 0;
+                this.lastProgressTime = Date.now();
+                
+                // Parâmetros otimizados para mais inteligência
+                this.wrongChoiceProbability = 0.15; // Reduzido de 0.25 para 0.15
+                this.backtrackProbability = 0.08; // Reduzido de 0.15 para 0.08
+                this.confusionProbability = 0.04; // Reduzido drasticamente de 0.1 para 0.04
+                this.maxConfusionMoves = 2; // Reduzido de 2-4 para máximo 2
+                this.maxStuckMoves = 5; // Reduzido de 8 para 5
+                this.progressTimeout = 8000; // 8 segundos sem progresso = problema
+            }
+
+            getNextMove(currentX, currentY) {
+                const currentKey = `${currentX},${currentY}`;
+                this.visited.add(currentKey);
+                this.currentPath.push([currentX, currentY]);
+                this.recentPositions.push([currentX, currentY]);
+                
+                // Manter apenas as últimas 8 posições (reduzido de 10)
+                if (this.recentPositions.length > 8) {
+                    this.recentPositions.shift();
+                }
+                
+                // Verificar se chegou ao destino
+                if (currentX === this.targetX && currentY === this.targetY) {
+                    return null;
+                }
+                
+                // Verificar progresso geral
+                const currentDistance = Math.abs(currentX - this.targetX) + Math.abs(currentY - this.targetY);
+                if (currentDistance < this.progressTracker || this.progressTracker === 0) {
+                    this.progressTracker = currentDistance;
+                    this.lastProgressTime = Date.now();
+                }
+                
+                // Detectar se está preso ou sem progresso
+                if (this.detectProblem(currentX, currentY)) {
+                    return this.handleSmartRecovery(currentX, currentY);
+                }
+                
+                // Obter direções possíveis
+                const directions = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+                const validMoves = [];
+                
+                for (const [dx, dy] of directions) {
+                    const nx = currentX + dx;
+                    const ny = currentY + dy;
+                    
+                    if (!this.maze.isWall(nx, ny)) {
+                        const distance = Math.abs(nx - this.targetX) + Math.abs(ny - this.targetY);
+                        const isVisited = this.visited.has(`${nx},${ny}`);
+                        const isRecentlyVisited = this.recentPositions.some(pos => pos[0] === nx && pos[1] === ny);
+                        const isOppositeDirection = this.lastDirection && 
+                            dx === -this.lastDirection[0] && dy === -this.lastDirection[1];
+                        
+                        validMoves.push({
+                            x: nx,
+                            y: ny,
+                            dx: dx,
+                            dy: dy,
+                            distance: distance,
+                            isVisited: isVisited,
+                            isRecentlyVisited: isRecentlyVisited,
+                            isOppositeDirection: isOppositeDirection
+                        });
+                    }
+                }
+                
+                if (validMoves.length === 0) {
+                    return this.handleDeadEnd(currentX, currentY);
+                }
+                
+                // Fazer decisão inteligente
+                let chosenMove;
+                if (this.recoveryMode) {
+                    chosenMove = this.makeSmartRecoveryDecision(validMoves);
+                } else {
+                    chosenMove = this.makeSmartDecision(validMoves);
+                }
+                
+                this.lastDirection = [chosenMove.dx, chosenMove.dy];
+                return [chosenMove.x, chosenMove.y];
+            }
+            
+            detectProblem(currentX, currentY) {
+                const now = Date.now();
+                
+                // Detectar falta de progresso geral
+                if (now - this.lastProgressTime > this.progressTimeout) {
+                    return true;
+                }
+                
+                // Detectar loop rápido: visitou a mesma posição recentemente
+                const currentPos = [currentX, currentY];
+                const recentVisits = this.recentPositions.filter(pos => 
+                    pos[0] === currentX && pos[1] === currentY
+                ).length;
+                
+                if (recentVisits >= 2) { // Reduzido de 3 para 2
+                    return true;
+                }
+                
+                // Detectar área pequena mais rapidamente
+                if (this.recentPositions.length >= this.maxStuckMoves) {
+                    const recentArea = new Set(this.recentPositions.map(pos => `${pos[0]},${pos[1]}`));
+                    if (recentArea.size <= 3) { // Reduzido de 4 para 3
+                        return true;
+                    }
+                }
+                
+                return false;
+            }
+            
+            handleSmartRecovery(currentX, currentY) {
+                this.recoveryMode = true;
+                
+                // Limpar histórico recente mais agressivamente
+                this.recentPositions = [];
+                this.confusionCounter = 0;
+                this.lastProgressTime = Date.now(); // Reset timer de progresso
+                
+                // Tentar encontrar caminho direto primeiro
+                const directPath = this.findOptimalPath(currentX, currentY);
+                
+                if (directPath && directPath.length > 1) {
+                    this.recoveryMode = false;
+                    return [directPath[1][0], directPath[1][1]];
+                }
+                
+                // Se não encontrar caminho direto, fazer backtrack inteligente
+                return this.smartBacktrack();
+            }
+            
+            findOptimalPath(startX, startY) {
+                // BFS otimizado que evita áreas recentemente visitadas
+                const queue = [[startX, startY, [[startX, startY]]]];
+                const visited = new Set();
+                const directions = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+                
+                // Adicionar posições recentemente visitadas ao conjunto de evitadas
+                const avoidPositions = new Set(this.visited);
+                
+                while (queue.length > 0) {
+                    const [x, y, path] = queue.shift();
+                    const key = `${x},${y}`;
+                    
+                    if (visited.has(key)) continue;
+                    visited.add(key);
+                    
+                    if (x === this.targetX && y === this.targetY) {
+                        return path;
+                    }
+                    
+                    // Priorizar direções que se aproximam do objetivo
+                    const sortedDirections = directions.sort((a, b) => {
+                        const distA = Math.abs((x + a[0]) - this.targetX) + Math.abs((y + a[1]) - this.targetY);
+                        const distB = Math.abs((x + b[0]) - this.targetX) + Math.abs((y + b[1]) - this.targetY);
+                        return distA - distB;
+                    });
+                    
+                    for (const [dx, dy] of sortedDirections) {
+                        const nx = x + dx;
+                        const ny = y + dy;
+                        
+                        if (!this.maze.isWall(nx, ny) && !visited.has(`${nx},${ny}`)) {
+                            // Dar preferência a posições não visitadas
+                            if (!avoidPositions.has(`${nx},${ny}`) || path.length > 10) {
+                                queue.push([nx, ny, [...path, [nx, ny]]]);
+                            }
+                        }
+                    }
+                }
+                
+                return null;
+            }
+            
+            smartBacktrack() {
+                // Backtrack mais inteligente - voltar para posição com mais opções
+                const backtrackSteps = Math.min(3, this.currentPath.length - 1);
+                
+                for (let i = 1; i <= backtrackSteps; i++) {
+                    if (this.currentPath.length - i > 0) {
+                        const candidatePos = this.currentPath[this.currentPath.length - i];
+                        const [x, y] = candidatePos;
+                        
+                        // Contar opções disponíveis nesta posição
+                        const directions = [[0, 1], [1, 0], [0, -1], [-1, 0]];
+                        const options = directions.filter(([dx, dy]) => 
+                            !this.maze.isWall(x + dx, y + dy)
+                        ).length;
+                        
+                        // Se tem mais de 2 opções, é um bom ponto para recomeçar
+                        if (options > 2) {
+                            // Remover posições do caminho até este ponto
+                            this.currentPath = this.currentPath.slice(0, this.currentPath.length - i + 1);
+                            this.recoveryMode = false;
+                            return [x, y];
+                        }
+                    }
+                }
+                
+                // Fallback: voltar algumas posições
+                if (this.currentPath.length > 2) {
+                    this.currentPath = this.currentPath.slice(0, -2);
+                    const backPos = this.currentPath[this.currentPath.length - 1];
+                    this.recoveryMode = false;
+                    return [backPos[0], backPos[1]];
+                }
+                
+                return null;
+            }
+            
+            handleDeadEnd(currentX, currentY) {
+                // Em beco sem saída, fazer backtrack imediato
+                if (this.currentPath.length > 1) {
+                    this.currentPath.pop();
+                    const previousPos = this.currentPath[this.currentPath.length - 1];
+                    return [previousPos[0], previousPos[1]];
+                }
+                return null;
+            }
+            
+            makeSmartRecoveryDecision(validMoves) {
+                // No modo de recuperação, ser mais determinado
+                
+                // Filtrar movimentos que não voltam para posições recentes
+                const freshMoves = validMoves.filter(move => !move.isRecentlyVisited);
+                const movesToConsider = freshMoves.length > 0 ? freshMoves : validMoves;
+                
+                // Priorizar movimentos que se aproximam do objetivo
+                movesToConsider.sort((a, b) => a.distance - b.distance);
+                
+                return movesToConsider[0];
+            }
+            
+            makeSmartDecision(validMoves) {
+                // Confusão muito reduzida e mais curta
+                if (this.confusionCounter > 0) {
+                    this.confusionCounter--;
+                    // Mesmo em confusão, evitar movimentos obviamente ruins
+                    const decentMoves = validMoves.filter(move => !move.isRecentlyVisited);
+                    const movesToConsider = decentMoves.length > 0 ? decentMoves : validMoves;
+                    return movesToConsider[Math.floor(Math.random() * movesToConsider.length)];
+                }
+                
+                // Chance muito reduzida de ficar confuso
+                if (Math.random() < this.confusionProbability) {
+                    this.confusionCounter = 1 + Math.floor(Math.random() * this.maxConfusionMoves);
+                    return validMoves[Math.floor(Math.random() * validMoves.length)];
+                }
+                
+                // Chance reduzida de voltar atrás, e só se não for prejudicial
+                if (validMoves.length > 2 && Math.random() < this.backtrackProbability) {
+                    const backtrackMoves = validMoves.filter(move => move.isOppositeDirection);
+                    if (backtrackMoves.length > 0) {
+                        return backtrackMoves[0];
+                    }
+                }
+                
+                // Decisão inteligente: priorizar movimentos não visitados recentemente
+                const freshMoves = validMoves.filter(move => !move.isRecentlyVisited);
+                const unvisitedMoves = validMoves.filter(move => !move.isVisited);
+                
+                // Prioridade: não visitados > não recentes > qualquer um
+                let movesToConsider;
+                if (unvisitedMoves.length > 0) {
+                    movesToConsider = unvisitedMoves;
+                } else if (freshMoves.length > 0) {
+                    movesToConsider = freshMoves;
+                } else {
+                    movesToConsider = validMoves;
+                }
+                
+                // Ordenar por distância ao objetivo
+                movesToConsider.sort((a, b) => a.distance - b.distance);
+                
+                // Chance reduzida de escolha subótima
+                if (Math.random() < this.wrongChoiceProbability && movesToConsider.length > 1) {
+                    // Escolher entre os 2 melhores em vez de qualquer um pior
+                    const topChoices = movesToConsider.slice(0, Math.min(2, movesToConsider.length));
+                    return topChoices[Math.floor(Math.random() * topChoices.length)];
+                }
+                
+                // Escolher o melhor movimento
+                return movesToConsider[0];
+            }
+            
+            reset() {
+                this.visited.clear();
+                this.currentPath = [];
+                this.recentPositions = [];
+                this.confusionCounter = 0;
+                this.lastDirection = null;
+                this.recoveryMode = false;
+                this.progressTracker = 0;
+                this.lastProgressTime = Date.now();
+            }
+        }
+
+        class Game {
+            constructor() {
+                this.canvas = document.getElementById("canvas");
+                this.ctx = this.canvas.getContext("2d");
+                this.infoElement = document.getElementById("info");
+                
+                this.setupCanvas();
+                this.calculateMazeSize();
+                
+                this.maze = new MazeGenerator(this.mazeWidth, this.mazeHeight);
+                this.navigator = new SmartNavigator(this.maze);
+                
+                this.playerX = 1;
+                this.playerY = 1;
+                this.targetX = this.mazeWidth - 2;
+                this.targetY = this.mazeHeight - 2;
+                
+                this.animationSpeed = 180; // Ligeiramente mais rápido
+                this.lastMoveTime = 0;
+                this.isSearching = false;
+                this.pauseBetweenMazes = 3000;
+                this.moveHistory = [];
+                
+                this.setupEventListeners();
+                this.startNavigation();
+                this.gameLoop();
+            }
+
+            setupCanvas() {
+                const maxWidth = Math.min(window.innerWidth * 0.95, 600);
+                const maxHeight = Math.min(window.innerHeight * 0.75, 600);
+                const size = Math.min(maxWidth, maxHeight);
+                
+                this.canvas.width = size;
+                this.canvas.height = size;
+                this.canvas.style.width = size + "px";
+                this.canvas.style.height = size + "px";
+            }
+
+            calculateMazeSize() {
+                this.cellSize = Math.max(8, Math.floor(this.canvas.width / 40));
+                this.mazeWidth = Math.floor(this.canvas.width / this.cellSize);
+                this.mazeHeight = Math.floor(this.canvas.height / this.cellSize);
+                
+                if (this.mazeWidth % 2 === 0) this.mazeWidth--;
+                if (this.mazeHeight % 2 === 0) this.mazeHeight--;
+            }
+
+            setupEventListeners() {
+                window.addEventListener("orientationchange", () => {
+                    setTimeout(() => {
+                        this.setupCanvas();
+                        this.calculateMazeSize();
+                        this.generateNewMaze();
+                    }, 100);
+                });
+
+                window.addEventListener("resize", () => {
+                    this.setupCanvas();
+                    this.calculateMazeSize();
+                    this.generateNewMaze();
+                });
+
+                document.addEventListener("touchstart", (e) => {
+                    if (e.touches.length > 1) {
+                        e.preventDefault();
+                    }
+                }, { passive: false });
+
+                document.addEventListener("touchmove", (e) => {
+                    e.preventDefault();
+                }, { passive: false });
+            }
+
+            generateNewMaze() {
+                this.maze = new MazeGenerator(this.mazeWidth, this.mazeHeight);
+                this.navigator = new SmartNavigator(this.maze);
+                this.playerX = 1;
+                this.playerY = 1;
+                this.targetX = this.mazeWidth - 2;
+                this.targetY = this.mazeHeight - 2;
+                this.moveHistory = [[this.playerX, this.playerY]];
+                this.startNavigation();
+            }
+
+            startNavigation() {
+                this.isSearching = true;
+                this.infoElement.textContent = "Explorando o labirinto...";
+            }
+
+            update(currentTime) {
+                if (currentTime - this.lastMoveTime > this.animationSpeed && this.isSearching) {
+                    const nextMove = this.navigator.getNextMove(this.playerX, this.playerY);
+                    
+                    if (!nextMove) {
+                        // Chegou ao destino
+                        this.infoElement.textContent = "Saída encontrada! Novo labirinto em breve...";
+                        this.isSearching = false;
+                        setTimeout(() => this.generateNewMaze(), this.pauseBetweenMazes);
+                        return;
+                    }
+                    
+                    this.playerX = nextMove[0];
+                    this.playerY = nextMove[1];
+                    this.moveHistory.push([this.playerX, this.playerY]);
+                    this.lastMoveTime = currentTime;
+                    
+                    // Atualizar mensagem baseada no estado do navegador
+                    this.updateStatusMessage();
+                }
+            }
+            
+            updateStatusMessage() {
+                if (this.navigator.recoveryMode) {
+                    const recoveryMessages = [
+                        "Estou perdido ...",
+                        "Onde esta a saída ...",
+                        "Não posso perder o foco ..."
+                    ];
+                    this.infoElement.textContent = recoveryMessages[Math.floor(Math.random() * recoveryMessages.length)];
+                } else if (this.navigator.confusionCounter > 0) {
+                    this.infoElement.textContent = "Estou confuso ...";
+                } else {
+                    const normalMessages = [
+                        "Navegando inteligentemente...",
+                        "Explorando eficientemente...",
+                        "Progredindo em direção à saída...",
+                        "Melhoria continua ...",
+                        "Focado no objetivo..."
+                    ];
+                    
+                    if (Math.random() < 0.08) { // Menos mudanças de mensagem
+                        this.infoElement.textContent = normalMessages[Math.floor(Math.random() * normalMessages.length)];
+                    }
+                }
+            }
+
+            draw() {
+                this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height);
+                
+                // Desenhar labirinto
+                for (let y = 0; y < this.mazeHeight; y++) {
+                    for (let x = 0; x < this.mazeWidth; x++) {
+                        if (this.maze.isWall(x, y)) {
+                            this.ctx.fillStyle = "#444";
+                            this.ctx.fillRect(x * this.cellSize, y * this.cellSize, this.cellSize, this.cellSize);
+                        } else {
+                            this.ctx.fillStyle = "#222";
+                            this.ctx.fillRect(x * this.cellSize, y * this.cellSize, this.cellSize, this.cellSize);
+                        }
+                    }
+                }
+                
+                // Desenhar entrada (verde)
+                this.ctx.fillStyle = "#0f0";
+                this.ctx.fillRect(0, this.cellSize, this.cellSize, this.cellSize);
+                
+                // Desenhar saída (vermelho)
+                this.ctx.fillStyle = "#f00";
+                this.ctx.fillRect(this.targetX * this.cellSize, this.targetY * this.cellSize, this.cellSize, this.cellSize);
+                
+                // Desenhar caminho percorrido com fade mais suave
+                for (let i = 0; i < this.moveHistory.length - 1; i++) {
+                    const [x, y] = this.moveHistory[i];
+                    const alpha = Math.max(0.15, 1 - (this.moveHistory.length - i) * 0.02);
+                    this.ctx.fillStyle = `rgba(68, 170, 255, ${alpha})`;
+                    
+                    const padding = Math.max(1, this.cellSize * 0.1);
+                    this.ctx.fillRect(
+                        x * this.cellSize + padding, 
+                        y * this.cellSize + padding, 
+                        this.cellSize - padding * 2, 
+                        this.cellSize - padding * 2
+                    );
+                }
+                
+                // Desenhar jogador com efeito baseado no estado
+                const padding = Math.max(1, this.cellSize * 0.1);
+                
+                if (this.navigator.recoveryMode) {
+                    // Efeito mais sutil para modo recuperação
+                    const pulse = Math.sin(Date.now() * 0.008) * 0.2 + 0.8;
+                    this.ctx.fillStyle = `rgba(255, 200, 0, ${pulse})`;
+                } else {
+                    this.ctx.fillStyle = "#ff0";
+                }
+                
+                this.ctx.fillRect(
+                    this.playerX * this.cellSize + padding, 
+                    this.playerY * this.cellSize + padding, 
+                    this.cellSize - padding * 2, 
+                    this.cellSize - padding * 2
+                );
+                
+                // Brilho mais suave
+                this.ctx.shadowColor = this.navigator.recoveryMode ? "#fc0" : "#ff0";
+                this.ctx.shadowBlur = Math.max(2, this.cellSize * 0.25);
+                const innerPadding = Math.max(2, this.cellSize * 0.2);
+                this.ctx.fillRect(
+                    this.playerX * this.cellSize + innerPadding, 
+                    this.playerY * this.cellSize + innerPadding, 
+                    this.cellSize - innerPadding * 2, 
+                    this.cellSize - innerPadding * 2
+                );
+                this.ctx.shadowBlur = 0;
+            }
+
+            gameLoop() {
+                const currentTime = Date.now();
+                this.update(currentTime);
+                this.draw();
+                requestAnimationFrame(() => this.gameLoop());
+            }
+        }
+
+        // Inicializar o jogo
+        window.addEventListener("load", () => {
+            new Game();
+        });
+
+        // Prevenir fechamento acidental
+        window.addEventListener("beforeunload", (e) => {
+            e.preventDefault();
+            e.returnValue = "";
+        });
+
+        // Wake Lock
+        let wakeLock = null;
+        if ("wakeLock" in navigator) {
+            navigator.wakeLock.request("screen").then((lock) => {
+                wakeLock = lock;
+            }).catch(() => {});
+        }
+    </script>
+</body>
+</html>
+
+
+
